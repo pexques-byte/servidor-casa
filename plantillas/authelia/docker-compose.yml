@@ -1,0 +1,15 @@
+services:
+  authelia:
+    image: authelia/authelia:4.39
+    container_name: authelia
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Madrid
+      AUTHELIA_SESSION_SECRET_FILE: /secrets/session
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /secrets/storage
+      AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET_FILE: /secrets/jwt
+    volumes:
+      - ./config:/config
+      - ./secrets:/secrets:ro
+    ports:
+      - "127.0.0.1:9091:9091"

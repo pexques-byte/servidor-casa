@@ -1,0 +1,17 @@
+# QUERUBINO · escaleta, libro de regiduría y función en directo
+nombre: Querubino
+descripcion: Escaleta, libro y función en directo
+repo: pexques-byte/querubino
+rama: main
+puerto: 8110
+ruta: /querubino
+quitar_prefijo: true
+salud: /salud
+# enlaces con clave secreta: salidas navegador y citaciones compartidas
+libre: [/s/, /c/]
+prerequisitos: bash prerequisites.sh
+instalar: bash install.sh --sin-demo
+actualizar: bash install.sh --sin-demo
+desatendido: true
+datos: [/var/lib/querubino, /etc/querubino]
+nota: Las salidas SRT (UDP) y el resto de la red de producción van por la red local o la tailnet, no por Funnel.

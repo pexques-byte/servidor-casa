@@ -1,0 +1,94 @@
+# Generado por srv el @@GENERADO@@. NO LO EDITES A MANO: se rehace con «sudo srv render».
+# Para cambiar una app, edita /etc/srv/servicios.d/<app>.yml y ejecuta «sudo srv render».
+#
+# Tailscale Funnel pone el HTTPS y entrega aquí, en local:
+#   https://@@HOST@@        (443)   -> 127.0.0.1:8080  portal, /auth y apps en subruta
+#   https://@@HOST@@:8443           -> 127.0.0.1:8081  una app en la raíz
+#   https://@@HOST@@:10000          -> 127.0.0.1:8082  una app en la raíz (solo si se usa)
+{
+	admin localhost:2019
+	auto_https off
+	servers {
+		# Funnel (tailscaled) es el único que llega a Caddy: su X-Forwarded-For trae la IP real
+		trusted_proxies static 127.0.0.1/32 ::1/128
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+# Común a los tres sitios
+(base) {
+	bind 127.0.0.1
+	# nadie de fuera puede presentarse como usuario del portal
+	request_header -Remote-User
+	request_header -Remote-Groups
+	request_header -Remote-Email
+	request_header -Remote-Name
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000"
+	}
+	log {
+		output file /var/log/caddy/srv.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}
+
+# Login del portal. {args[0]}: el host público con el que se entró (con :puerto si no es 443)
+(portal) {
+	forward_auth 127.0.0.1:@@AUTHELIA@@ {
+		uri /auth/api/authz/forward-auth
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {args[0]}
+		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	}
+}
+
+# Proxy a la app. {args[0]}: 127.0.0.1:puerto · {args[1]}: host público
+(arriba) {
+	reverse_proxy {args[0]} {
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {args[1]}
+		header_up X-Real-IP {client_ip}
+		# eventos en tiempo real (SSE) sin esperas
+		flush_interval -1
+	}
+}
+
+# ───────────── 443 · portal, login y apps en subruta ─────────────
+http://:8080 {
+	import base
+
+	handle /auth {
+		import arriba 127.0.0.1:@@AUTHELIA@@ @@HOST@@
+	}
+	handle /auth/* {
+		import arriba 127.0.0.1:@@AUTHELIA@@ @@HOST@@
+	}
+
+@@SERVICIOS_443@@
+
+	# ── portal (lo demás)
+	handle {
+		route {
+			import portal @@HOST@@
+			root * @@PORTAL@@
+			file_server
+		}
+	}
+}
+
+# ───────────── 8443 · app en la raíz ─────────────
+http://:8081 {
+	import base
+@@SERVICIOS_8443@@
+}
+
+# ───────────── 10000 · app en la raíz ─────────────
+http://:8082 {
+	import base
+@@SERVICIOS_10000@@
+}

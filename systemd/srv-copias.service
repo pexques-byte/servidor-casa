@@ -1,0 +1,10 @@
+[Unit]
+Description=servidor-casa · copia cifrada de configuración y datos
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/srv copias ahora
+Nice=10
+IOSchedulingClass=idle

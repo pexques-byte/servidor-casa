@@ -1,0 +1,7 @@
+# Panel de copias de Vaultwarden (lo instala el kit de Vaultwarden). Tiene su contraseña + TOTP y además el portal.
+nombre: Copias de Vaultwarden
+descripcion: Panel de copias del gestor de contraseñas
+puerto: 8225
+ruta: /copias
+quitar_prefijo: false
+salud: /copias/

@@ -1,0 +1,60 @@
+# Authelia · login del portal del servidor de casa
+# Generado por install.sh a partir de plantillas/authelia/configuration.yml.
+# Los secretos están en /opt/srv/authelia/secrets (los lee por las variables *_FILE del docker-compose).
+theme: auto
+
+server:
+  # detrás de Caddy, en https://@@HOST@@/auth
+  address: 'tcp://:9091/auth'
+  endpoints:
+    authz:
+      forward-auth:
+        implementation: 'ForwardAuth'
+
+log:
+  level: 'info'
+
+totp:
+  issuer: 'Servidor de casa'
+
+webauthn:
+  display_name: 'Servidor de casa'
+
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: '/config/users.yml'
+    watch: true
+    password:
+      algorithm: 'argon2'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: '@@HOST@@'
+      policy: 'two_factor'
+
+session:
+  name: 'srv_sesion'
+  inactivity: '1h'
+  expiration: '12h'
+  remember_me: '30d'
+  cookies:
+    - domain: '@@HOST@@'
+      authelia_url: 'https://@@HOST@@/auth'
+      default_redirection_url: 'https://@@HOST@@/'
+
+regulation:
+  max_retries: 3
+  find_time: '2m'
+  ban_time: '10m'
+
+storage:
+  local:
+    path: '/config/db.sqlite3'
+
+notifier:
+  # sin correo: los códigos de verificación se leen con «sudo srv auth codigo»
+  filesystem:
+    filename: '/config/notification.txt'

@@ -1,0 +1,21 @@
+# Vaultwarden (con su kit: copias cifradas a Drive y panel). Sin el portal delante:
+# las apps y extensiones de Bitwarden no pueden pasar por un login web.
+nombre: Vaultwarden
+descripcion: Contraseñas (apps de Bitwarden)
+repo: pexques-byte/vaultwarden-kit
+rama: main
+puerto: 8222
+ruta: /vault
+quitar_prefijo: false
+publico: true
+privado: [/admin]
+salud: /vault/alive
+instalar: bash install.sh
+# el kit no se reinstala al actualizar: solo la imagen de Vaultwarden
+actualizar: cd /opt/vaultwarden && docker compose pull -q && docker compose up -d
+actualizar_con_git: false
+desatendido: true
+# el kit publica /vault y /copias por su cuenta en Funnel; aquí pasan por Caddy
+funnel_quitar: [/vault, /copias]
+incluye: [vaultwarden-copias]
+nota: En las apps de Bitwarden, servidor «Self-hosted» con la URL de arriba. Crea tu cuenta y cierra el registro como indica el final del instalador del kit (vaultwarden-funnel.sh --close).

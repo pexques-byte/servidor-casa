@@ -1,0 +1,14 @@
+# FlowGraph · grafismo para directo (usa rutas absolutas: va en la raíz del puerto 8443)
+nombre: FlowGraph
+descripcion: Grafismo para directo
+repo: pexques-byte/flow-aida
+rama: main
+puerto: 8090
+raiz: 8443
+salud: /api/health
+# /output y las lecturas sin contraseña quedan para la red local: por Funnel todo pasa por el portal
+instalar: bash install.sh --port 8090 --no-firewall
+actualizar: bash install.sh --port 8090 --no-firewall --yes
+desatendido: true
+datos: [/opt/flowgraph/projects, /opt/flowgraph/system, /opt/flowgraph/assets, /etc/flowgraph]
+nota: Para OBS, vMix u otras salidas usa la red local (http://<ip-del-servidor>:8090/output).

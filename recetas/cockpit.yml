@@ -1,0 +1,8 @@
+# Cockpit · administración y terminal por el navegador (lo instala install.sh)
+nombre: Cockpit
+descripcion: Administración del servidor y terminal
+puerto: 9090
+ruta: /cockpit
+quitar_prefijo: false
+salud: /cockpit/
+nota: Después del portal pide el usuario del sistema.
