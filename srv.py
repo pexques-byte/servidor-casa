@@ -368,6 +368,19 @@ def generar_portal(servicios, h):
 
 
 # ───────────────────────── render / funnel ─────────────────────────
+def arreglar_logs_caddy(carpeta='/var/log/caddy'):
+    import pwd
+    try:
+        u = pwd.getpwnam('caddy')
+    except KeyError:
+        return
+    if not os.path.isdir(carpeta):
+        return
+    for raiz, dirs, archivos in os.walk(carpeta):
+        for n in [raiz] + [os.path.join(raiz, a) for a in archivos]:
+            os.chown(n, u.pw_uid, u.pw_gid)
+
+
 def render(recargar=True, con_funnel=True):
     h = host()
     servicios = cargar_servicios()
@@ -382,6 +395,8 @@ def render(recargar=True, con_funnel=True):
     if r.returncode != 0:
         os.unlink(tmp)
         raise Fallo('El Caddyfile generado no es válido; no se ha tocado el que funciona.\n' + (r.stderr or r.stdout)[-2000:])
+    # «caddy validate» se ejecuta como root y crea los logs como root; Caddy corre como «caddy»
+    arreglar_logs_caddy()
     if os.path.exists(CADDYFILE):
         shutil.copy2(CADDYFILE, CADDYFILE + '.anterior')
     os.replace(tmp, CADDYFILE)
