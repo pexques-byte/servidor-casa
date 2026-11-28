@@ -6,9 +6,26 @@ rama: main
 puerto: 8090
 raiz: 8443
 salud: /api/health
-# /output y las lecturas sin contraseña quedan para la red local: por Funnel todo pasa por el portal
+# por :8443 todo pasa por el portal; la salida tiene además su enlace secreto en :10000 (abajo)
 instalar: bash install.sh --port 8090 --no-firewall
 actualizar: bash install.sh --port 8090 --no-firewall --yes
 desatendido: true
 datos: [/opt/flowgraph/projects, /opt/flowgraph/system, /opt/flowgraph/assets, /etc/flowgraph]
-nota: Para OBS, vMix u otras salidas usa la red local (http://<ip-del-servidor>:8090/output).
+nota: "Salida por Internet sin login: sudo srv enlace flowgraph. En la red local, OBS y vMix pueden seguir usando http://<ip-del-servidor>:8090/output."
+# Solo la salida, sin login y de solo lectura, en https://<servidor>:10000/output/?k=<clave>
+# (sudo srv enlace flowgraph). Todo lo demás de FlowGraph sigue detrás del portal en :8443.
+enlace_secreto:
+  raiz: 10000
+  inicio: /output/
+  rutas:
+    - '^/output(/.*)?$'
+    - '^/shared/'
+    - '^/assets/'
+    - '^/opta/img/'
+    - '^/(p/[^/]+/)?media/'
+    - '^/social/img/'
+    - '^/socket\.io/'
+    # solo las lecturas de la API que usa la salida (no usuarios, sistema, historial…)
+    - '^/api/(access|assets)(/.*)?$'
+    - '^/(p/[^/]+/)?api/(project|layers|timers|overlays(/[^/]+)?|datasources/[^/]+/data)$'
+  post: '^/socket\.io/'

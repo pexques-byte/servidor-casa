@@ -12,6 +12,7 @@
 #   srv render                       regenerar Caddyfile y portal, validar y recargar
 #   srv funnel                       aplicar la publicación en Tailscale Funnel
 #   srv user add|passwd|del|list|reset-2fa [usuario]
+#   srv enlace <id> [--nuevo]        enlace secreto de solo lectura (p. ej. la salida de FlowGraph)
 #   srv auth codigo                  último código de verificación de Authelia (para dar de alta el 2FA)
 #   srv copias ahora|estado|configurar
 #   srv estado                       resumen de todo
@@ -33,7 +34,7 @@ import urllib.request
 
 import yaml
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 # Todas las rutas cuelgan de SRV_RAIZ (vacío en el servidor; las pruebas lo apuntan a una carpeta temporal)
 RAIZ = os.environ.get('SRV_RAIZ', '')
@@ -47,6 +48,7 @@ KIT = os.environ.get('SRV_KIT', R('/opt/servidor-casa'))
 ETC = R('/etc/srv')
 SERVICIOS = ETC + '/servicios.d'
 CLAVES = ETC + '/claves'
+SECRETOS = ETC + '/secretos'
 CONF = ETC + '/srv.conf'
 CLAVE_COPIAS = ETC + '/copias.clave'
 RCLONE_CONF = ETC + '/rclone.conf'
@@ -158,7 +160,7 @@ CAMPOS = {
     'quitar_prefijo': bool, 'publico': bool, 'libre': list, 'privado': list, 'salud': str,
     'portal': bool, 'repo': str, 'rama': str, 'dir': str, 'prerequisitos': str, 'instalar': str,
     'actualizar': str, 'actualizar_con_git': bool, 'desatendido': bool, 'datos': list,
-    'funnel_quitar': list, 'incluye': list, 'receta': str, 'nota': str,
+    'funnel_quitar': list, 'incluye': list, 'receta': str, 'nota': str, 'enlace_secreto': dict,
 }
 
 
@@ -189,17 +191,47 @@ def validar(sid, s, todos=None):
         raise Fallo(f'{sid}: «privado» solo tiene sentido con «publico: true»')
     if s.get('salud') and not s['salud'].startswith('/'):
         raise Fallo(f'{sid}: «salud» debe empezar por /')
+    en = s.get('enlace_secreto')
+    if en is not None:
+        for k in en:
+            if k not in ('raiz', 'inicio', 'rutas', 'post'):
+                raise Fallo(f'{sid}: «enlace_secreto» tiene un campo desconocido «{k}»')
+        if en.get('raiz') not in RAICES or en.get('raiz') == raiz:
+            raise Fallo(f'{sid}: «enlace_secreto.raiz» debe ser 8443 o 10000 (y distinto de la raíz de la app)')
+        if not isinstance(en.get('inicio'), str) or not en['inicio'].startswith('/'):
+            raise Fallo(f'{sid}: «enlace_secreto.inicio» debe ser una ruta, p. ej. /output/')
+        if not isinstance(en.get('rutas'), list) or not en['rutas']:
+            raise Fallo(f'{sid}: «enlace_secreto.rutas» necesita al menos una expresión')
+        for x in en['rutas'] + ([en['post']] if en.get('post') else []):
+            if not isinstance(x, str) or not x.startswith('^/') or re.search(r'[\s`"{}]', x):
+                raise Fallo(f'{sid}: expresión no válida en «enlace_secreto»: {x!r} (empieza por ^/, sin espacios, comillas ni llaves)')
+            try:
+                re.compile(x)
+            except re.error as e:
+                raise Fallo(f'{sid}: expresión no válida en «enlace_secreto»: {x!r} ({e})')
     if todos:
         for otro, o in todos.items():
             if otro == sid:
                 continue
             if ruta and o.get('ruta') == ruta:
                 raise Fallo(f'{sid}: la ruta {ruta} ya la usa «{otro}»')
-            if raiz and o.get('raiz') == raiz:
-                raise Fallo(f'{sid}: la raíz del puerto {raiz} ya la usa «{otro}»')
+            ocupados = puertos_publicos(o)
+            for propio in puertos_publicos(s):
+                if propio in ocupados:
+                    raise Fallo(f'{sid}: la raíz del puerto {propio} ya la usa «{otro}»')
             if o.get('puerto') == s['puerto']:
                 raise Fallo(f'{sid}: el puerto interno {s["puerto"]} ya lo usa «{otro}»')
     return s
+
+
+def puertos_publicos(s):
+    """Puertos de Funnel (8443/10000) que ocupa un servicio entero: su raíz y su enlace secreto."""
+    p = set()
+    if s.get('raiz'):
+        p.add(s['raiz'])
+    if isinstance(s.get('enlace_secreto'), dict) and s['enlace_secreto'].get('raiz'):
+        p.add(s['enlace_secreto']['raiz'])
+    return p
 
 
 def cargar_servicios():
@@ -318,6 +350,43 @@ def bloques_raiz(sid, s, h):
     return out
 
 
+def secreto(sid, nuevo=False):
+    """Clave del enlace secreto de un servicio (se crea la primera vez)."""
+    import secrets
+    f = os.path.join(SECRETOS, sid)
+    if nuevo or not os.path.exists(f):
+        os.makedirs(SECRETOS, mode=0o700, exist_ok=True)
+        escribir_seguro(f, secrets.token_urlsafe(24) + '\n', 0o600)
+    return open(f, encoding='utf-8').read().strip()
+
+
+def bloques_enlace(sid, s, h):
+    """Acceso de solo lectura con enlace secreto (?k=clave, que luego queda en una cookie) en la raíz de un puerto."""
+    en = s['enlace_secreto']
+    k = secreto(sid)
+    galleta = f'srv_k_{sid.replace("-", "_")}'
+    fwd = f'{h}:{en["raiz"]}'
+    llave = f'expression `{{query.k}} == "{k}" || {{cookie.{galleta}}} == "{k}"`'
+    rutas = '|'.join(f'(?:{x})' for x in en['rutas'])
+    out = [f'\t# ── {sid} · enlace secreto de solo lectura (sudo srv enlace {sid})',
+           '\t@lectura {', f'\t\t{llave}', '\t\tmethod GET HEAD', f'\t\tpath_regexp {rutas}', '\t}',
+           f'\t@con_llave query k={k}']
+    if en.get('post'):
+        out += ['\t@envio {', f'\t\t{llave}', '\t\tmethod POST', f'\t\tpath_regexp {en["post"]}', '\t}']
+    out += ['\thandle @lectura {', '\t\troute {',
+            f'\t\t\theader @con_llave Set-Cookie "{galleta}={k}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax"',
+            f'\t\t\t{_arriba(s, fwd)}', '\t\t}', '\t}']
+    if en.get('post'):
+        out += ['\thandle @envio {', f'\t\t{_arriba(s, fwd)}', '\t}']
+    out += ['\thandle {', '\t\trespond 404', '\t}']
+    return out
+
+
+def url_enlace(sid, s, h):
+    en = s['enlace_secreto']
+    return f'https://{h}:{en["raiz"]}{en["inicio"]}?k={secreto(sid)}'
+
+
 def generar_caddyfile(servicios, h):
     plantilla = open(os.path.join(KIT, 'plantillas', 'Caddyfile'), encoding='utf-8').read()
     s443 = []
@@ -328,6 +397,8 @@ def generar_caddyfile(servicios, h):
     for sid, s in servicios.items():
         if s.get('raiz'):
             raices[s['raiz']] = bloques_raiz(sid, s, h)
+        if s.get('enlace_secreto'):
+            raices[s['enlace_secreto']['raiz']] = bloques_enlace(sid, s, h)
     vacio = ['\thandle {', '\t\trespond "No hay nada publicado en este puerto" 404', '\t}']
     sustituciones = {
         '@@HOST@@': h,
@@ -412,7 +483,9 @@ def funnel(silencioso=False):
     """Funnel: 443 y 8443 siempre; 10000 solo si alguna app lo usa."""
     if RAIZ:
         return
-    usados = {s.get('raiz') for s in cargar_servicios().values()}
+    usados = set()
+    for s in cargar_servicios().values():
+        usados |= puertos_publicos(s)
     for publico, local in SITIOS.items():
         if publico == 10000 and 10000 not in usados:
             ejecutar(['tailscale', 'funnel', '--https=10000', 'off'], comprobar=False, capturar=True)
@@ -701,9 +774,28 @@ def cmd_list(a):
         estado = 'responde' if responde(s) else 'NO RESPONDE'
         acceso = url_publica(s, h) + (' (sin portal)' if s.get('publico') else '')
         filas.append((sid, acceso, f'127.0.0.1:{s["puerto"]}', version, estado))
+        if s.get('enlace_secreto'):
+            filas.append(('', f'https://{h}:{s["enlace_secreto"]["raiz"]}{s["enlace_secreto"]["inicio"]} (enlace secreto: srv enlace {sid})', '', '', ''))
     anchos = [max(len(f[i]) for f in filas) for i in range(5)]
     for f in filas:
         print('  '.join(c.ljust(anchos[i]) for i, c in enumerate(f)).rstrip())
+
+
+def cmd_enlace(a):
+    comprobar_root()
+    todos = cargar_servicios()
+    if a.id not in todos or not todos[a.id].get('enlace_secreto'):
+        con = [x for x, s in todos.items() if s.get('enlace_secreto')]
+        raise Fallo(f'«{a.id}» no tiene enlace secreto.' + (f' Lo tienen: {", ".join(con)}' if con else ''))
+    s = todos[a.id]
+    if a.nuevo:
+        secreto(a.id, nuevo=True)
+        render()
+        ok('Clave nueva: quien tuviera el enlace anterior ya no entra')
+    print(url_enlace(a.id, s, host()))
+    if s['enlace_secreto'].get('inicio', '').startswith('/output'):
+        print('  Añade los parámetros de la salida, p. ej. &project=<id>&region=main (cópialos de la URL de salida de FlowGraph).')
+    print('  Solo lectura. Quien tenga el enlace ve la salida y los datos que la alimentan: trátalo como una contraseña.')
 
 
 def cmd_estado(a):
@@ -957,6 +1049,10 @@ def main(argv=None):
     x.add_argument('id')
     opciones_servicio(x)
     x.set_defaults(f=cmd_add)
+    x = sp.add_parser('enlace', help='enlace secreto de solo lectura de una app')
+    x.add_argument('id')
+    x.add_argument('--nuevo', action='store_true', help='cambiar la clave (el enlace anterior deja de valer)')
+    x.set_defaults(f=cmd_enlace)
     x = sp.add_parser('remove', help='dejar de publicar (no borra datos)')
     x.add_argument('id')
     x.set_defaults(f=cmd_remove)

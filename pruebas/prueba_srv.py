@@ -82,13 +82,56 @@ def prueba_render():
     comprueba(f'import portal {HOST}:8443' in s8081 and 'import arriba 127.0.0.1:8090 casa.tail1234.ts.net:8443' in s8081,
               'FlowGraph en :8443 con portal y X-Forwarded-Host con puerto')
     s8082 = c.split('http://:8082 {')[1]
-    comprueba('respond "No hay nada publicado en este puerto" 404' in s8082, ':10000 vacío responde 404')
+    k = srv.secreto('flowgraph')
+    comprueba(len(k) >= 30 and oct(os.stat(os.path.join(srv.SECRETOS, 'flowgraph')).st_mode & 0o777) == '0o600', 'clave del enlace creada (600)')
+    comprueba(f'{{query.k}} == "{k}" || {{cookie.srv_k_flowgraph}} == "{k}"' in s8082, ':10000 exige la clave (URL o cookie)')
+    comprueba('method GET HEAD' in s8082 and 'method POST' in s8082 and 'path_regexp ^/socket' in s8082.split('@envio {')[1].split('\n\t}')[0],
+              ':10000 solo lectura (POST solo para el socket)')
+    comprueba('import portal' not in s8082 and 'import arriba 127.0.0.1:8090 casa.tail1234.ts.net:10000' in s8082, ':10000 sin portal, a FlowGraph')
+    comprueba(s8082.rstrip().rstrip('}').rstrip().endswith('respond 404\n\t}') or 'handle {\n\t\trespond 404' in s8082, ':10000 sin clave → 404')
+    comprueba('Set-Cookie "srv_k_flowgraph=' in s8082 and 'Secure; HttpOnly' in s8082, 'la clave queda en una cookie segura')
+    comprueba(k not in p_portal(), 'la clave no aparece en el portal')
     abre = sum(l.rstrip().endswith('{') for l in c.splitlines())
     cierra = sum(l.strip() == '}' for l in c.splitlines())
     comprueba(abre == cierra, f'bloques equilibrados ({abre}/{cierra})')
     p = open(os.path.join(srv.PORTAL, 'index.html')).read()
     comprueba(f'https://{HOST}/querubino/' in p and f'https://{HOST}:8443/' in p and f'https://{HOST}/vault/' in p, 'portal con las URLs')
     comprueba('Login propio' in p, 'Vaultwarden marcado como login propio')
+
+
+def p_portal():
+    return open(os.path.join(srv.PORTAL, 'index.html')).read()
+
+
+def prueba_enlace():
+    print('Enlace secreto')
+    import io
+    import contextlib
+    salida = io.StringIO()
+    with contextlib.redirect_stdout(salida):
+        r = srv_('enlace', 'flowgraph')
+    k = srv.secreto('flowgraph')
+    comprueba(r == 0 and f'https://{HOST}:10000/output/?k={k}' in salida.getvalue(), 'srv enlace flowgraph da la URL')
+    comprueba(srv_('enlace', 'querubino') == 1, 'srv enlace en una app sin enlace avisa')
+    with contextlib.redirect_stdout(io.StringIO()):
+        srv_('enlace', 'flowgraph', '--nuevo')
+    k2 = srv.secreto('flowgraph')
+    c = open(srv.CADDYFILE).read()
+    comprueba(k2 != k and k2 in c and k not in c, '--nuevo cambia la clave y el Caddyfile')
+    otro = {'puerto': 9998, 'raiz': 10000}
+    try:
+        srv.validar('otra', otro, {**srv.cargar_servicios(), 'otra': otro})
+        comprueba(False, 'rechaza otra app en :10000 (ocupado por el enlace)')
+    except srv.Fallo:
+        comprueba(True, 'rechaza otra app en :10000 (ocupado por el enlace)')
+    for mal in ({'raiz': 8443, 'inicio': '/o/', 'rutas': ['^/o']}, {'raiz': 10000, 'inicio': '/o/', 'rutas': ['/o']},
+                {'raiz': 10000, 'inicio': '/o/', 'rutas': ['^/o"x']}, {'raiz': 10000, 'inicio': '/o/', 'rutas': []}):
+        s = {'puerto': 9998, 'raiz': 8443, 'enlace_secreto': mal}
+        try:
+            srv.validar('x', s)
+            comprueba(False, f'rechaza enlace mal formado {mal}')
+        except srv.Fallo:
+            comprueba(True, f'rechaza enlace mal formado ({list(mal.values())[2] if len(mal) > 2 else mal})')
 
 
 def prueba_validacion():
@@ -98,6 +141,7 @@ def prueba_validacion():
         ({'puerto': 9999, 'ruta': '/auth'}, 'ruta reservada'),
         ({'puerto': 9999, 'ruta': '/a/b'}, 'ruta con dos niveles'),
         ({'puerto': 9999, 'raiz': 8443}, 'raíz ocupada'),
+        ({'puerto': 9999, 'raiz': 10000}, 'raíz ocupada por un enlace secreto'),
         ({'puerto': 9999, 'raiz': 9000}, 'raíz no permitida'),
         ({'puerto': 8110, 'ruta': '/otra'}, 'puerto interno repetido'),
         ({'puerto': 9999}, 'sin ruta ni raíz'),
@@ -215,6 +259,7 @@ if __name__ == '__main__':
         preparar()
         prueba_recetas()
         prueba_render()
+        prueba_enlace()
         prueba_validacion()
         prueba_update()
         prueba_usuarios()

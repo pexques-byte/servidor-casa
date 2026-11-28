@@ -10,13 +10,14 @@ Internet ─ Funnel :443  ─► Caddy 127.0.0.1:8080 ─┬─ /auth       Auth
                                                  ├─ /vault       Vaultwarden                [login propio]  (/vault/admin con portal)
                                                  └─ /copias      panel de copias del vault  [portal]
 Internet ─ Funnel :8443 ─► Caddy 127.0.0.1:8081 ─── FlowGraph (en la raíz)                  [portal]
-Internet ─ Funnel :10000 ► Caddy 127.0.0.1:8082 ─── libre (solo se publica si una app lo usa)
+Internet ─ Funnel :10000 ► Caddy 127.0.0.1:8082 ─── salida de FlowGraph con enlace secreto   [sin login, solo lectura]
 ```
 
 - **Un login de portal para todo** (usuario + contraseña + TOTP o passkey). Vale en :443 y :8443.
 - **Doble login a propósito:** Querubino, FlowGraph y Cockpit piden además el suyo, igual que en el despliegue definitivo.
 - **Vaultwarden sin portal**, porque las apps y extensiones de Bitwarden no pueden pasar por un login web. Tiene su propio login con 2FA. Su `/admin` sí pasa por el portal.
 - Todo lo del kit escucha solo en `127.0.0.1`. Las apps escuchan como las deja su propio instalador (para la red local).
+- **Salida de FlowGraph por Internet** sin login, con un enlace secreto de solo lectura (`sudo srv enlace flowgraph`). El resto de FlowGraph sigue detrás del portal.
 - **Fuera de Funnel** (solo TCP en 443, 8443 y 10000): SRT de Querubino (UDP), NDI y las salidas de FlowGraph para OBS/vMix → red local o tailnet.
 
 ## 1 · Antes de empezar (una vez)
@@ -91,6 +92,7 @@ La primera vez, cada app muestra una **clave de despliegue** para su repo. Añá
 | `sudo srv rollback querubino` | Vuelve a la versión anterior (`--commit X` para una concreta) |
 | `sudo srv update kit` | Actualiza este kit |
 | `sudo srv user add\|passwd\|del\|list\|reset-2fa <usuario>` | Usuarios del portal |
+| `sudo srv enlace flowgraph [--nuevo]` | URL secreta de la salida de FlowGraph; `--nuevo` cambia la clave |
 | `sudo srv auth codigo` | Último código de verificación de Authelia |
 | `sudo srv copias ahora\|estado\|configurar` | Copias (diaria a las 04:15) |
 | `sudo srv render` | Rehace el Caddyfile y el portal después de editar un servicio a mano |
@@ -116,18 +118,36 @@ Opciones: `--publico` (sin portal), `--libre /s/,/output` (subrutas sin portal),
 
 `sudo srv remove <id>` la deja de publicar. No borra ni el código ni los datos.
 
-## 6 · Copias
+## 6 · Salida de FlowGraph por Internet
+
+```bash
+sudo srv enlace flowgraph
+# https://<servidor>:10000/output/?k=<clave>
+```
+
+Añade los parámetros de la salida que uses (`&project=<id>&region=main`): cópialos de la URL de salida que da FlowGraph. Ese enlace se puede poner en OBS, vMix o un navegador desde cualquier sitio.
+
+- La clave de la URL se guarda en una cookie del navegador. Así también valen las peticiones que la salida hace después (scripts, datos, socket).
+- **Solo lectura:** pasan las rutas que usa la salida (`/output`, `/shared`, `/assets`, imágenes, medios, socket y las lecturas de proyecto, gráficos, capas, temporizadores y datos de las fuentes). Solo se permite GET, salvo el POST que necesita el socket. No se puede hacer TAKE ni cambiar nada, ni leer usuarios, sistema o historial.
+- Sin la clave, todo devuelve 404.
+- **Quien tenga el enlace ve la salida y los datos que la alimentan** (también los de OPTA). Trátalo como una contraseña. `sudo srv enlace flowgraph --nuevo` cambia la clave y el enlace anterior deja de valer.
+- En la red local, OBS y vMix pueden seguir usando `http://<ip-del-servidor>:8090/output` como siempre.
+
+Cualquier app puede tener su enlace secreto con el bloque `enlace_secreto` en su servicio (ver `recetas/flowgraph.yml`).
+
+## 7 · Copias
 
 - **Diaria, cifrada (GPG AES256):** `/etc/srv` (servicios, claves de despliegue, contraseña de copias), `/etc/caddy`, Authelia (usuarios, 2FA, secretos) y las carpetas de datos de cada app (`datos:` en su servicio).
 - Se guardan 7 en `/var/backups/srv` y 30 en Drive si está configurado (`sudo srv copias configurar`).
 - Vaultwarden tiene su propio sistema de copias (su kit) y no entra aquí.
 - Para abrir una copia: `gpg -d srv-FECHA.tar.gz.gpg | tar -xzf -`
 
-## 7 · Comprobar tras instalar
+## 8 · Comprobar tras instalar
 
 - [ ] `https://<servidor>/` pide login y, tras el 2FA, muestra el portal.
 - [ ] `https://<servidor>:8443/` (FlowGraph) no vuelve a pedir el login del portal.
 - [ ] **IP real:** con `sudo tail -f /var/log/caddy/srv.log`, entra desde el móvil con datos (sin wifi). En `client_ip` debe salir la IP del móvil, no `127.0.0.1`. Si sale `127.0.0.1`, el límite de intentos de Vaultwarden trataría a todo el mundo como uno solo; avísame y se ajusta.
+- [ ] La salida de FlowGraph abre con `srv enlace flowgraph` desde fuera de casa y, sin `?k=`, da 404.
 - [ ] Bitwarden (móvil y extensión) entra y sincroniza con `https://<servidor>/vault`.
 
 ## Archivos
