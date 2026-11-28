@@ -10,6 +10,9 @@ server:
     authz:
       forward-auth:
         implementation: 'ForwardAuth'
+        # solo la cookie del portal: la cabecera Authorization es de las apps (Cockpit usa Basic)
+        authn_strategies:
+          - name: 'CookieSession'
 
 log:
   level: 'info'
