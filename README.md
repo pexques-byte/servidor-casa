@@ -127,6 +127,27 @@ sudo srv enlace flowgraph
 
 Añade los parámetros de la salida que uses (`&project=<id>&region=main`): cópialos de la URL de salida que da FlowGraph. Ese enlace se puede poner en OBS, vMix o un navegador desde cualquier sitio.
 
+**Ejemplo** (servidor, clave y proyecto inventados):
+
+```
+https://servidor.tail1a2b3c.ts.net:10000/output/?k=Xq7mR2pL9vNc4TzWb8HsY1dE6fGjK0aU&project=a1b2c3&region=main
+```
+
+| Parte | Qué es |
+|---|---|
+| `servidor.tail1a2b3c.ts.net` | Nombre del servidor en Tailscale |
+| `:10000/output/` | Salida pública de FlowGraph |
+| `k=…` | Clave secreta (`sudo srv enlace flowgraph`) |
+| `project=a1b2c3` | Proyecto de FlowGraph |
+| `region=main` | Región de salida; cambia solo esto para otra región del mismo proyecto (otra fuente en OBS o vMix) |
+
+**Cómo construirla:** copia la URL de salida que da FlowGraph en la red local, cambia `http://<ip>:8090` por `https://<servidor>:10000` y añade `k=<clave>&` justo después del `?`.
+
+```
+http://192.168.1.50:8090/output/?project=a1b2c3&region=main                        (red local)
+https://servidor.tail1a2b3c.ts.net:10000/output/?k=<clave>&project=a1b2c3&region=main   (Internet)
+```
+
 - La clave de la URL se guarda en una cookie del navegador. Así también valen las peticiones que la salida hace después (scripts, datos, socket).
 - **Solo lectura:** pasan las rutas que usa la salida (`/output`, `/shared`, `/assets`, imágenes, medios, socket y las lecturas de proyecto, gráficos, capas, temporizadores y datos de las fuentes). Solo se permite GET, salvo el POST que necesita el socket. No se puede hacer TAKE ni cambiar nada, ni leer usuarios, sistema o historial.
 - Sin la clave, todo devuelve 404.
